@@ -1,0 +1,22 @@
+{
+  "name": "borg-diamond",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A two-minute, audio-reactive 3D film: a diamond vessel that pulses, unfolds and fires in time with a procedurally rendered drum and bass score.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.1.0",
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.170.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0"
+  }
+}
