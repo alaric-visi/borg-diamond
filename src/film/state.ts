@@ -37,8 +37,11 @@ export interface FrameState {
   cam: CamPose;
   spin: number;
   coreRot: number;
-  /** Brightness multipliers for the green strips, the running lights and the lattice. */
+  /** How far the core's armour plates part, 0..1, on the beat and under charge. */
+  breathe: number;
+  /** Brightness multipliers for the green strips, the coils, the running lights and the lattice. */
   green: number;
+  coil: number;
   dots: number;
   lattice: number;
   beamW: number;
@@ -48,6 +51,9 @@ export interface FrameState {
   shake: readonly [number, number];
   exposure: number;
   bloom: number;
+  /** Lens finish: sideways streaks on hot spots, and red/blue split towards the edges. */
+  streak: number;
+  split: number;
   section: number;
   /** Fade to black over the last 1.6 s. */
   fade: number;
@@ -86,15 +92,19 @@ export function state(t: number, A: Analysis): FrameState {
     t, f, power, charge, beam, flash, unfold, frameRot, glitch, jit, cam,
     spin: f.cumMid * .35,
     coreRot: t * .08 + f.cumHigh * .25,
-    green: ((.35 + .65 * wake) * (1.3 + 2.2 * f.kick * groove + .6 * f.low + .5 * f.mid * (1 - groove)) + 4 * flash) * flicker,
-    dots: ((.6 + .4 * wake) * (.8 + 1.6 * f.high) + 2 * flash) * flicker,
+    breathe: Math.min(1, .8 * f.kick * groove + .25 * f.mid * (1 - groove) + .7 * charge),
+    green: ((.35 + .65 * wake) * (.7 + 1.5 * f.kick * groove + .35 * f.low + .35 * f.mid * (1 - groove)) + 3 * flash) * flicker,
+    coil: power * (.25 + 1 * f.low + 1.6 * charge + 1.5 * beam) * flicker,
+    dots: ((.6 + .4 * wake) * (.8 + 1.3 * f.high) + 2 * flash) * flicker,
     lattice: power * (.45 + 1.8 * f.high + .7 * f.mid) + 3 * flash,
     beamW: beam * (1 + .3 * f.low + .45 * f.kick),
     recoil: 1.6 * phase(HIT, HIT + .12, t) * (1 - phase(HIT + .3, HIT + 2.5, t)),
     shock: t >= HIT ? t - HIT : -1,
     shake: [Math.sin(t * 61.3) * shakeM, Math.sin(t * 47.9 + 1.3) * shakeM],
     exposure: (.85 + .25 * power) * (1 + .25 * flash),
-    bloom: .5 + .3 * f.low + .2 * charge + .8 * flash + .25 * glitch,
+    bloom: .2 + .07 * f.low + .03 * charge + .06 * flash + .05 * glitch,
+    streak: .012 + .012 * f.kick * groove + .03 * charge + .05 * flash + .02 * beam,
+    split: .003 + .05 * glitch + .08 * flash,
     section: sectionAt(t),
     fade: phase(DURATION - 1.6, DURATION, t),
   };

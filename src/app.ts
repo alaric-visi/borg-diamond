@@ -3,7 +3,9 @@ import { renderScore } from "./audio/score";
 import { wavBase64 } from "./audio/wav";
 import { D2R, clamp } from "./core/math";
 import { DURATION, FPS } from "./core/timeline";
-import { state } from "./film/state";
+import { state, type FrameState } from "./film/state";
+import { play } from "./player";
+import { pickQuality } from "./scene/quality";
 import type { createStage as CreateStage } from "./scene/stage";
 import { $ } from "./ui/dom";
 import { createHud } from "./ui/hud";
@@ -16,11 +18,13 @@ declare global {
     exportWav: () => string;
     /** Render mode only: draws the frame at time `t` seconds. */
     seek?: (t: number) => void;
+    /** Render mode only: draw calls, triangles and resources behind the last frame. */
+    stats?: () => object;
   }
 }
 
 /** `?render` stops the live loop and exposes `window.seek(t)` for frame-by-frame capture at full pixel ratio. */
-const RENDER = new URLSearchParams(location.search).has("render");
+const PARAMS = new URLSearchParams(location.search), RENDER = PARAMS.has("render");
 const DESIGN_ASPECT = 16 / 9;
 
 export async function run(createStage: typeof CreateStage): Promise<void> {
@@ -34,21 +38,25 @@ export async function run(createStage: typeof CreateStage): Promise<void> {
   // Let the loader paint before the analysis blocks the main thread.
   await new Promise<void>(r => setTimeout(r, 30));
   const A = analyse(audio);
-  load.hidden = true;
+  msg.textContent = "Building the vessel"; bar.style.width = "98%";
+  await new Promise<void>(r => setTimeout(r, 30));
 
   const canvas = document.createElement("canvas");
   canvas.id = "gl";
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "Animated 3D diamond-shaped vessel pulsing, unfolding and firing in time with a drum and bass soundtrack");
   $("app").appendChild(canvas);
-  const stage = createStage(canvas, { preserveDrawingBuffer: RENDER });
+  const quality = pickQuality(PARAMS), stage = createStage(canvas, { quality, preserveDrawingBuffer: RENDER });
   const hud = createHud(A);
   const fadeEl = $("fade");
 
-  let distK = 1;
+  // Textures and geometry live only on the GPU, so a lost context can't be rebuilt in place.
+  canvas.addEventListener("webglcontextlost", () => fail("The graphics card was reset. Reload the page to start again."));
+
+  let distK = 1, resolution = 1;
   const layout = (): void => {
     const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight);
-    const pr = RENDER ? devicePixelRatio : Math.max(.5, Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(4e6 / (W * H))));
+    const pr = RENDER ? devicePixelRatio : resolution * Math.max(.5, Math.min(devicePixelRatio || 1, 1.5, Math.sqrt(quality.maxPixels / (W * H))));
     // Narrower than 16:9: widen the lens a little, then pull back, so the whole vessel stays in frame.
     const k = Math.max(1, Math.pow(DESIGN_ASPECT / (W / H), .75)), kf = Math.min(k, 1.6);
     stage.resize(W, H, pr, 2 * Math.atan(Math.tan(16 * D2R) * kf) / D2R);
@@ -57,49 +65,20 @@ export async function run(createStage: typeof CreateStage): Promise<void> {
   layout();
   addEventListener("resize", layout);
 
+  const stateAt = (t: number): FrameState => state(clamp(t, 0, DURATION - 1e-4), A);
   const render = (t: number): void => {
-    const s = state(clamp(t, 0, DURATION - 1e-4), A);
+    const s = stateAt(t);
     stage.frame(s, distK);
     hud(s);
     fadeEl.style.opacity = String(s.fade);
   };
+  stage.warmUp(stateAt(0));
   render(0);
-  await Promise.race([
-    stage.renderer.compileAsync(stage.scene, stage.camera).catch(() => {}),
-    new Promise<void>(r => setTimeout(r, 1500)),
-  ]);
+  load.hidden = true;
 
   window.DURATION = DURATION; window.FPS = FPS;
   window.exportWav = () => wavBase64(audio);
-  if (RENDER) { window.seek = render; return; }
-
-  // Live: loop the film; with sound on, the audio clock drives the picture.
-  const btn = $<HTMLButtonElement>("sound"), lbl = btn.querySelector<HTMLElement>(".lbl");
-  if (!lbl) throw new Error("The sound button is missing its label");
-  const show = (on: boolean): void => {
-    btn.classList.toggle("playing", on);
-    lbl.textContent = on ? "Mute" : "Play with sound";
-    btn.setAttribute("aria-label", lbl.textContent);
-  };
-  btn.hidden = false;
-  let actx: AudioContext | null = null, src: AudioBufferSourceNode | null = null, startAt = 0, clock = 0, last = performance.now();
-  const now = (): number => (src && actx ? actx.currentTime - startAt : clock) % DURATION;
-  btn.addEventListener("click", async () => {
-    if (src) { clock = now(); src.stop(); src = null; show(false); return; }
-    const ac = (actx ??= new AudioContext());
-    await ac.resume();
-    const t0 = clock % DURATION, node = ac.createBufferSource();
-    node.buffer = audio; node.loop = true; node.connect(ac.destination);
-    startAt = ac.currentTime + .05 - t0; node.start(ac.currentTime + .05, t0);
-    src = node;
-    show(true);
-  });
-  const tick = (ms: number): void => {
-    clock += Math.min(.1, Math.max(0, (ms - last) / 1e3)); last = ms;
-    render(now());
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(ms => { last = ms; tick(ms); });
+  if (RENDER) { window.stats = stage.stats; window.seek = render; } else play({ audio, render, setResolution(k) { resolution = k; layout(); } });
 }
 
 /** Shows a message in place of the loader. */
